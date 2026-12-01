@@ -265,6 +265,41 @@ class TestBasicConfig:
         finally:
             loop.close()
 
+    def test_basic_config_closes_every_handler(self):
+        loop = asyncio.new_event_loop()
+        gathered = []
+        real_gather = asyncio.gather
+
+        def gather(*args, **kwargs):
+            future = real_gather(*args, **kwargs)
+            gathered.append(future)
+            return future
+
+        closed: list[ThreadedHandler] = []
+        try:
+            with (
+                patch("aiomisc_log.basic_config"),
+                patch("aiomisc.log.asyncio.gather", side_effect=gather),
+                patch.object(
+                    ThreadedHandler,
+                    "close",
+                    autospec=True,
+                    side_effect=closed.append,
+                ),
+            ):
+                basic_config(
+                    loop=loop,
+                    handlers=[logging.NullHandler(), logging.NullHandler()],
+                )
+                (forever_task,) = gathered
+                forever_task.cancel()
+                loop.run_until_complete(asyncio.sleep(0))
+        finally:
+            loop.close()
+
+        assert len(closed) == 2
+        assert closed[0] is not closed[1]
+
     def test_basic_config_custom_params(self):
         loop = asyncio.new_event_loop()
         try:
