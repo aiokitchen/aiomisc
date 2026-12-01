@@ -178,7 +178,7 @@ def basic_config(
             target=user_handler,
         )
         unhandled_hook.add_handler(handler)
-        forever_task.add_done_callback(lambda _: handler.close())
+        forever_task.add_done_callback(lambda _, h=handler: h.close())
         log_handlers.append(handler)
         handler.start()
 
