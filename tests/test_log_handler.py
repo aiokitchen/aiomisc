@@ -275,7 +275,7 @@ class TestBasicConfig:
             gathered.append(future)
             return future
 
-        closed = []
+        closed: list[ThreadedHandler] = []
         try:
             with (
                 patch("aiomisc_log.basic_config"),

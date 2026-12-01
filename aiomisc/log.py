@@ -4,6 +4,7 @@ import threading
 import traceback
 from collections.abc import Callable, Iterable
 from contextlib import suppress
+from functools import partial
 from queue import Empty, Queue
 from socket import socket
 from typing import Any, Union
@@ -150,6 +151,10 @@ class UnhandledLoopHook(aiomisc_log.UnhandledHook):
             self.logger.error("".join(traceback.format_list(source_tb)))
 
 
+def _close_handler(handler: logging.Handler, _: Any) -> None:
+    handler.close()
+
+
 def basic_config(
     level: int | str = LogLevel.default(),
     log_format: str | LogFormat = LogFormat.default(),
@@ -178,7 +183,7 @@ def basic_config(
             target=user_handler,
         )
         unhandled_hook.add_handler(handler)
-        forever_task.add_done_callback(lambda _, h=handler: h.close())
+        forever_task.add_done_callback(partial(_close_handler, handler))
         log_handlers.append(handler)
         handler.start()
 
