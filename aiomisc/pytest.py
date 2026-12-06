@@ -538,7 +538,7 @@ def pytest_pycollect_makeitem(collector, name, obj):  # type: ignore
     return None
 
 
-@pytest.mark.tryfirst
+@pytest.hookimpl(tryfirst=True)
 def pytest_pyfunc_call(pyfuncitem):  # type: ignore
     if not iscoroutinefunction(pyfuncitem.function):
         return None
