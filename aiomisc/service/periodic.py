@@ -12,6 +12,7 @@ class PeriodicService(Service):
 
     interval: int | float
     delay: int | float = 0
+    jitter: int | float = 0
 
     def __init__(self, *, name: str | None = None, **kwargs: Any):
         super().__init__(**kwargs)
@@ -23,7 +24,22 @@ class PeriodicService(Service):
             f"Interval must be positive not {self.interval!r}"
         )
 
-        self.periodic.start(self.interval, delay=self.delay, loop=self.loop)
+        jitter = self.jitter
+        if not 0 <= jitter < 1:
+            raise ValueError(
+                f"Jitter must satisfy 0 <= jitter < 1, got {jitter!r}"
+            )
+
+        if jitter:
+            PeriodicCallback._start(
+                self.periodic,
+                interval=self.interval,
+                delay=self.delay,
+                loop=self.loop,
+                jitter=jitter,
+            )
+        else:
+            self.periodic.start(self.interval, delay=self.delay, loop=self.loop)
         log.info("Periodic service %s started", self)
 
     async def stop(self, err: Exception | None = None) -> None:

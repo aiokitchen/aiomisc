@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from random import uniform
 from typing import Any, Union
 
 from .compat import EventLoopMixin
@@ -36,6 +37,26 @@ class PeriodicCallback(EventLoopMixin):
         shield: bool = False,
         suppress_exceptions: ExceptionsType = (),
     ) -> None:
+        # A subclass may already have an unrelated _start method.
+        PeriodicCallback._start(
+            self,
+            interval=interval,
+            loop=loop,
+            delay=delay,
+            shield=shield,
+            suppress_exceptions=suppress_exceptions,
+        )
+
+    def _start(
+        self,
+        interval: int | float,
+        loop: asyncio.AbstractEventLoop | None = None,
+        *,
+        delay: int | float = 0,
+        shield: bool = False,
+        suppress_exceptions: ExceptionsType = (),
+        jitter: int | float = 0,
+    ) -> None:
         assert interval
 
         if self._task and not self._task.done():
@@ -48,6 +69,8 @@ class PeriodicCallback(EventLoopMixin):
             if not delayed:
                 delayed = True
                 return delay
+            if jitter:
+                return uniform(interval * (1 - jitter), interval * (1 + jitter))
             return interval
 
         self._task = self._recurring_callback.start(

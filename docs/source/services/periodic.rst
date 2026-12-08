@@ -13,22 +13,27 @@ This section covers services for periodic and scheduled task execution.
 the running callback to complete on the stop method. You need to use ``PeriodicService``
 as a base class and override ``callback`` async coroutine method.
 
-Service class accepts required ``interval`` argument - periodic interval
-in seconds and
-optional ``delay`` argument - periodic execution delay in seconds (0 by default).
+``interval`` is the required pause in seconds between callbacks. ``delay``
+is the exact wait before the first callback and defaults to 0 seconds.
+
+The optional ``jitter`` setting defaults to 0 (a fixed pause) and must satisfy
+``0 <= jitter < 1``. With positive jitter, after each callback finishes, the
+next pause is sampled uniformly between ``interval * (1 - jitter)`` and
+``interval * (1 + jitter)``. Jitter never changes the first delay. In this
+example the first callback has no delay, and later pauses range from 27 to 33
+seconds.
 
 .. code-block:: python
 
-    import aiomisc
+    from aiomisc import entrypoint
     from aiomisc.service.periodic import PeriodicService
 
 
     class MyPeriodicService(PeriodicService):
         async def callback(self):
-            log.info('Running periodic callback')
-            # ...
+            print("Running periodic callback")
 
-    service = MyPeriodicService(interval=3600, delay=0)  # once per hour
+    service = MyPeriodicService(interval=30, jitter=0.1)
 
     with entrypoint(service) as loop:
         loop.run_forever()
