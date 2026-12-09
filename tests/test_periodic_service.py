@@ -106,19 +106,26 @@ def test_stop_from_callback(event_loop):
 @pytest.mark.parametrize(
     ("kwargs", "delays", "sample"),
     [
-        pytest.param({}, (0, 30, 30), [], id="jitter-omitted"),
+        pytest.param({}, (0, 30, 30), [], id="legacy-jitter-helper"),
         pytest.param(
-            {"jitter": 0, "delay": 7.5}, (7.5, 30, 30), [], id="zero-jitter"
+            {"interval_jitter": 0, "delay": 7.5},
+            (7.5, 30, 30),
+            [],
+            id="zero-jitter",
         ),
         pytest.param(
-            {"jitter": 0.1}, (0, 28, 32), [(27, 33)], id="default-delay"
+            {"interval_jitter": 0.1},
+            (0, 28, 32),
+            [(27, 33)],
+            id="default-delay",
         ),
         pytest.param(
-            {"jitter": 0.1, "delay": 7.5},
+            {"interval_jitter": 0.1, "delay": 7.5},
             (7.5, 28, 32),
             [(27, 33)],
             id="explicit-delay",
         ),
+        pytest.param({"jitter": 1}, (0, 30, 30), [], id="legacy-jitter-kwarg"),
     ],
 )
 @aiomisc.timeout(5)
@@ -141,6 +148,10 @@ async def test_jitter_waits_and_stop(
         await permit
 
     class RecordingService(PeriodicService):
+        # An application helper with this name must not affect the scheduler.
+        def jitter(self) -> int:
+            return 1
+
         async def callback(self):
             timeline.append("start")
             await yield_to_loop(0)
@@ -169,14 +180,16 @@ async def test_jitter_waits_and_stop(
 
 
 @pytest.mark.parametrize(
-    "jitter", [-0.1, 1, 1.1, float("nan"), float("inf"), -float("inf")]
+    "interval_jitter", [-0.1, 1, 1.1, float("nan"), float("inf"), -float("inf")]
 )
-async def test_invalid_jitter_is_rejected_before_scheduling(event_loop, jitter):
+async def test_invalid_jitter_is_rejected_before_scheduling(
+    event_loop, interval_jitter
+):
     class IdleService(PeriodicService):
         async def callback(self):
             pass
 
-    service = IdleService(interval=30, jitter=jitter)
+    service = IdleService(interval=30, interval_jitter=interval_jitter)
     service.set_loop(event_loop)
     original_tasks = asyncio.all_tasks(event_loop)
 

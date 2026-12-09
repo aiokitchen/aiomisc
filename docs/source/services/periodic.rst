@@ -16,12 +16,12 @@ as a base class and override ``callback`` async coroutine method.
 ``interval`` is the required pause in seconds between callbacks. ``delay``
 is the exact wait before the first callback and defaults to 0 seconds.
 
-The optional ``jitter`` setting defaults to 0 (a fixed pause) and must satisfy
-``0 <= jitter < 1``. With positive jitter, after each callback finishes, the
-next pause is sampled uniformly between ``interval * (1 - jitter)`` and
-``interval * (1 + jitter)``. Jitter never changes the first delay. In this
-example the first callback has no delay, and later pauses range from 27 to 33
-seconds.
+The optional ``interval_jitter`` keyword argument defaults to 0 (a fixed pause)
+and must satisfy ``0 <= interval_jitter < 1``. With positive jitter, after each
+callback finishes, the next pause is sampled uniformly between
+``interval * (1 - interval_jitter)`` and ``interval * (1 + interval_jitter)``.
+Jitter never changes the first delay. In this example the first callback has no
+delay, and later pauses range from 27 to 33 seconds.
 
 .. code-block:: python
 
@@ -33,7 +33,7 @@ seconds.
         async def callback(self):
             print("Running periodic callback")
 
-    service = MyPeriodicService(interval=30, jitter=0.1)
+    service = MyPeriodicService(interval=30, interval_jitter=0.1)
 
     with entrypoint(service) as loop:
         loop.run_forever()

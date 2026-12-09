@@ -14,10 +14,17 @@ class PeriodicService(Service):
 
     interval: int | float
     delay: int | float = 0
-    jitter: int | float = 0
+    _interval_jitter: int | float
 
-    def __init__(self, *, name: str | None = None, **kwargs: Any):
+    def __init__(
+        self,
+        *,
+        name: str | None = None,
+        interval_jitter: int | float = 0,
+        **kwargs: Any,
+    ):
         super().__init__(**kwargs)
+        self._interval_jitter = interval_jitter
         self.periodic = PeriodicCallback(self.callback, name=name)
 
     async def start(self) -> None:
@@ -25,16 +32,20 @@ class PeriodicService(Service):
         assert interval, f"Interval illegal interval {interval!r}"
         assert interval > 0, f"Interval must be positive not {interval!r}"
 
-        jitter = self.jitter
-        if not 0 <= jitter < 1:
+        interval_jitter = self._interval_jitter
+        if not 0 <= interval_jitter < 1:
             raise ValueError(
-                f"Jitter must satisfy 0 <= jitter < 1, got {jitter!r}"
+                "interval_jitter must satisfy 0 <= interval_jitter < 1, "
+                f"got {interval_jitter!r}"
             )
 
-        if jitter:
+        if interval_jitter:
 
             def next_delay() -> float:
-                return uniform(interval * (1 - jitter), interval * (1 + jitter))
+                return uniform(
+                    interval * (1 - interval_jitter),
+                    interval * (1 + interval_jitter),
+                )
 
             PeriodicCallback._start_with_strategy(
                 self.periodic,
