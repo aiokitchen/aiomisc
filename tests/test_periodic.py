@@ -55,8 +55,8 @@ async def test_periodic_return_exceptions(event_loop):
 
 async def test_start_ignores_subclass_private_start(event_loop):
     class CustomPeriodicCallback(aiomisc.PeriodicCallback):
-        def _start(self, *args, **kwargs) -> None:
-            pytest.fail("start() called the subclass's unrelated _start()")
+        def _start_with_strategy(self, *args, **kwargs) -> None:
+            pytest.fail("start() called the subclass's unrelated method")
 
     called = asyncio.Event()
     periodic = CustomPeriodicCallback(called.set)

@@ -1,12 +1,32 @@
 import asyncio
 import logging
-from random import uniform
+from collections.abc import Callable
 from typing import Any, Union
 
 from .compat import EventLoopMixin
-from .recurring import CallbackType, ExceptionsType, RecurringCallback
+from .recurring import (
+    CallbackType,
+    ExceptionsType,
+    RecurringCallback,
+    RecurringCallbackStrategy,
+)
 
 log = logging.getLogger(__name__)
+
+
+def _with_initial_delay(
+    delay: int | float, next_delay: Callable[[], int | float]
+) -> RecurringCallbackStrategy:
+    first = True
+
+    def strategy(_: RecurringCallback) -> int | float:
+        nonlocal first
+        if first:
+            first = False
+            return delay
+        return next_delay()
+
+    return strategy
 
 
 class PeriodicCallback(EventLoopMixin):
@@ -37,41 +57,26 @@ class PeriodicCallback(EventLoopMixin):
         shield: bool = False,
         suppress_exceptions: ExceptionsType = (),
     ) -> None:
-        # A subclass may already have an unrelated _start method.
-        PeriodicCallback._start(
+        assert interval
+        # This is not a subclass hook.
+        PeriodicCallback._start_with_strategy(
             self,
-            interval=interval,
+            _with_initial_delay(delay, lambda: interval),
             loop=loop,
-            delay=delay,
             shield=shield,
             suppress_exceptions=suppress_exceptions,
         )
 
-    def _start(
+    def _start_with_strategy(
         self,
-        interval: int | float,
-        loop: asyncio.AbstractEventLoop | None = None,
+        strategy: RecurringCallbackStrategy,
         *,
-        delay: int | float = 0,
+        loop: asyncio.AbstractEventLoop | None = None,
         shield: bool = False,
         suppress_exceptions: ExceptionsType = (),
-        jitter: int | float = 0,
     ) -> None:
-        assert interval
-
         if self._task and not self._task.done():
             raise asyncio.InvalidStateError
-
-        delayed = False
-
-        def strategy(_: Any) -> int | float:
-            nonlocal delayed
-            if not delayed:
-                delayed = True
-                return delay
-            if jitter:
-                return uniform(interval * (1 - jitter), interval * (1 + jitter))
-            return interval
 
         self._task = self._recurring_callback.start(
             strategy=strategy,

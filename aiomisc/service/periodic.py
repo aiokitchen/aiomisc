@@ -1,8 +1,10 @@
 import logging
 from abc import abstractmethod
+from random import uniform
 from typing import Any, Union
 
 from aiomisc import PeriodicCallback, Service
+from aiomisc.periodic import _with_initial_delay
 
 log = logging.getLogger(__name__)
 
@@ -19,10 +21,9 @@ class PeriodicService(Service):
         self.periodic = PeriodicCallback(self.callback, name=name)
 
     async def start(self) -> None:
-        assert self.interval, f"Interval illegal interval {self.interval!r}"
-        assert self.interval > 0, (
-            f"Interval must be positive not {self.interval!r}"
-        )
+        interval = self.interval
+        assert interval, f"Interval illegal interval {interval!r}"
+        assert interval > 0, f"Interval must be positive not {interval!r}"
 
         jitter = self.jitter
         if not 0 <= jitter < 1:
@@ -31,15 +32,17 @@ class PeriodicService(Service):
             )
 
         if jitter:
-            PeriodicCallback._start(
+
+            def next_delay() -> float:
+                return uniform(interval * (1 - jitter), interval * (1 + jitter))
+
+            PeriodicCallback._start_with_strategy(
                 self.periodic,
-                interval=self.interval,
-                delay=self.delay,
+                _with_initial_delay(self.delay, next_delay),
                 loop=self.loop,
-                jitter=jitter,
             )
         else:
-            self.periodic.start(self.interval, delay=self.delay, loop=self.loop)
+            self.periodic.start(interval, delay=self.delay, loop=self.loop)
         log.info("Periodic service %s started", self)
 
     async def stop(self, err: Exception | None = None) -> None:

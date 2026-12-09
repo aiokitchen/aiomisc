@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 
 import aiomisc
-import aiomisc.periodic
+import aiomisc.service.periodic
 from aiomisc.service.periodic import PeriodicService
 
 pytestmark = pytest.mark.catch_loop_exceptions
@@ -150,7 +150,7 @@ async def test_jitter_waits_and_stop(
     service.set_loop(event_loop)
 
     with monkeypatch.context() as patch:
-        patch.setattr(aiomisc.periodic, "uniform", uniform, raising=False)
+        patch.setattr(aiomisc.service.periodic, "uniform", uniform)
         patch.setattr(asyncio, "sleep", controlled_sleep)
         async with AsyncExitStack() as cleanup:
             await service.start()
