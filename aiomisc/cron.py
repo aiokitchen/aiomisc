@@ -8,7 +8,7 @@ from typing import Any, Union
 from croniter import croniter
 
 from .compat import EventLoopMixin
-from .recurring import RecurringCallback
+from .recurring import JitterStrategy, RecurringCallback
 
 log = logging.getLogger(__name__)
 
@@ -36,7 +36,10 @@ class CronCallback(EventLoopMixin):
     @staticmethod
     def get_next(cron: croniter, _: RecurringCallback) -> float:
         timestamp = datetime.now(UTC).timestamp()
-        next_date = cron.get_next(float, timestamp)
+        # An early jittered callback must not select the same occurrence twice.
+        next_date = cron.get_next(
+            float, max(timestamp, cron.get_current(float))
+        )
         return next_date - timestamp
 
     def start(
@@ -44,6 +47,7 @@ class CronCallback(EventLoopMixin):
         spec: str,
         loop: asyncio.AbstractEventLoop | None = None,
         *,
+        jitter: JitterStrategy | None = None,
         shield: bool = False,
         suppress_exceptions: tuple[type[Exception], ...] = (),
     ) -> None:
@@ -59,6 +63,7 @@ class CronCallback(EventLoopMixin):
             strategy=strategy,
             loop=loop,
             shield=shield,
+            jitter=jitter,
             suppress_exceptions=suppress_exceptions,
         )
 

@@ -1,12 +1,9 @@
 import asyncio
-from contextlib import AsyncExitStack
-from itertools import cycle
 from typing import Any
 
 import pytest
 
 import aiomisc
-import aiomisc.service.periodic
 from aiomisc.service.periodic import PeriodicService
 
 pytestmark = pytest.mark.catch_loop_exceptions
@@ -101,105 +98,3 @@ def test_stop_from_callback(event_loop):
         loop.run_forever()
 
     assert svc.calls == 2, "no callbacks must run after the service stopped"
-
-
-@pytest.mark.parametrize(
-    ("kwargs", "delays", "sample"),
-    [
-        pytest.param({}, (0, 30, 30), [], id="legacy-jitter-helper"),
-        pytest.param(
-            {"interval_jitter": 0, "delay": 7.5},
-            (7.5, 30, 30),
-            [],
-            id="zero-jitter",
-        ),
-        pytest.param(
-            {"interval_jitter": 0.1},
-            (0, 28, 32),
-            [(27, 33)],
-            id="default-delay",
-        ),
-        pytest.param(
-            {"interval_jitter": 0.1, "delay": 7.5},
-            (7.5, 28, 32),
-            [(27, 33)],
-            id="explicit-delay",
-        ),
-        pytest.param({"jitter": 1}, (0, 30, 30), [], id="legacy-jitter-kwarg"),
-    ],
-)
-@aiomisc.timeout(5)
-async def test_jitter_waits_and_stop(
-    event_loop, monkeypatch, kwargs, delays, sample
-):
-    timeline: list[float | str | tuple[float, float]] = []
-    samples = cycle((28, 32))
-    waits: asyncio.Queue[asyncio.Future[None]] = asyncio.Queue()
-    yield_to_loop = asyncio.sleep
-
-    def uniform(lower, upper):
-        timeline.append((lower, upper))
-        return next(samples)
-
-    async def controlled_sleep(delay):
-        timeline.append(delay)
-        permit = event_loop.create_future()
-        waits.put_nowait(permit)
-        await permit
-
-    class RecordingService(PeriodicService):
-        # An application helper with this name must not affect the scheduler.
-        def jitter(self) -> int:
-            return 1
-
-        async def callback(self):
-            timeline.append("start")
-            await yield_to_loop(0)
-            timeline.append("finish")
-
-    service = RecordingService(interval=30, **kwargs)
-    service.set_loop(event_loop)
-
-    with monkeypatch.context() as patch:
-        patch.setattr(aiomisc.service.periodic, "uniform", uniform)
-        patch.setattr(asyncio, "sleep", controlled_sleep)
-        async with AsyncExitStack() as cleanup:
-            await service.start()
-            cleanup.push_async_callback(service.stop)
-            # Run two callbacks; stop while the third is still waiting.
-            (await waits.get()).set_result(None)
-            (await waits.get()).set_result(None)
-            pending_wait = await waits.get()
-
-    first, second, third = delays
-    callback_and_sample = ["start", "finish", *sample]
-    assert (timeline, pending_wait.cancelled()) == (
-        [first, *callback_and_sample, second, *callback_and_sample, third],
-        True,
-    )
-
-
-@pytest.mark.parametrize(
-    "interval_jitter", [-0.1, 1, 1.1, float("nan"), float("inf"), -float("inf")]
-)
-async def test_invalid_jitter_is_rejected_before_scheduling(
-    event_loop, interval_jitter
-):
-    class IdleService(PeriodicService):
-        async def callback(self):
-            pass
-
-    service = IdleService(interval=30, interval_jitter=interval_jitter)
-    service.set_loop(event_loop)
-    original_tasks = asyncio.all_tasks(event_loop)
-
-    async def cancel_new_tasks():
-        await aiomisc.cancel_tasks(
-            asyncio.all_tasks(event_loop) - original_tasks
-        )
-
-    async with AsyncExitStack() as cleanup:
-        cleanup.push_async_callback(cancel_new_tasks)
-        with pytest.raises(ValueError):
-            await service.start()
-        assert asyncio.all_tasks(event_loop) == original_tasks

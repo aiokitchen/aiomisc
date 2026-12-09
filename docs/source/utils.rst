@@ -175,15 +175,23 @@ Also, with the special exceptions, you can control the behavior of the started
         # Stop execution
         raise StrategyStop()
 
-if the strategy function returns an incorrect value (not a number), or does
-not raise special exceptions, the recurring execution is terminated.
+Pass a synchronous ``jitter`` callable to ``start`` to transform the delay
+returned by the strategy, including the first delay even when it is zero.
+The final delay must be an ``int`` or ``float``; any other type stops the
+schedule. Negative delays are clamped to zero. If the strategy raises
+``StrategySkip``, its retry delay is used unchanged; ``StrategyStop`` ends
+the schedule without calling jitter.
 
 
 ``PeriodicCallback``
 ++++++++++++++++++++
 
 Runs coroutine function periodically with an optional delay of the first
-execution. Uses ``RecurringCallback`` under the hood.
+execution. Each start or restart begins with ``delay`` (default: zero).
+Once the callback finishes, the next wait is ``interval`` unless you supply
+a synchronous or asynchronous ``strategy`` that takes the underlying
+``RecurringCallback`` and returns a delay. The optional ``jitter`` transforms
+both the initial delay and subsequent waits.
 
 .. code-block:: python
 
@@ -201,7 +209,7 @@ execution. Uses ``RecurringCallback`` under the hood.
 
         periodic = PeriodicCallback(periodic_function)
 
-        # Wait 10 seconds and call it each second after that
+        # Wait 10 seconds initially, then one second after each completion
         periodic.start(1, delay=10)
 
         loop.run_forever()
@@ -227,7 +235,9 @@ execution. Uses ``RecurringCallback`` under the hood.
 
 
 Runs coroutine function with cron scheduling execution.
-Uses ``RecurringCallback`` under the hood.
+Pass ``jitter`` to ``start`` to transform the wait until each scheduled time.
+For example, ``lambda wait: wait + random.uniform(0, 5)`` adds up to five
+seconds without firing early.
 
 .. code-block:: python
 

@@ -1,12 +1,13 @@
 import asyncio
 import logging
-from collections.abc import Callable
-from typing import Any, Union
+from collections.abc import Awaitable
+from typing import Any
 
 from .compat import EventLoopMixin
 from .recurring import (
     CallbackType,
     ExceptionsType,
+    JitterStrategy,
     RecurringCallback,
     RecurringCallbackStrategy,
 )
@@ -14,29 +15,8 @@ from .recurring import (
 log = logging.getLogger(__name__)
 
 
-def _with_initial_delay(
-    delay: int | float, next_delay: Callable[[], int | float]
-) -> RecurringCallbackStrategy:
-    first = True
-
-    def strategy(_: RecurringCallback) -> int | float:
-        nonlocal first
-        if first:
-            first = False
-            return delay
-        return next_delay()
-
-    return strategy
-
-
 class PeriodicCallback(EventLoopMixin):
-    """
-    .. note::
-
-        When the periodic function executes longer then execution interval a
-        next call would be skipped and warning would be logged.
-
-    """
+    """Schedule the next wait after the running callback finishes."""
 
     __slots__ = ("_recurring_callback", "_task") + EventLoopMixin.__slots__
 
@@ -54,32 +34,32 @@ class PeriodicCallback(EventLoopMixin):
         loop: asyncio.AbstractEventLoop | None = None,
         *,
         delay: int | float = 0,
+        strategy: RecurringCallbackStrategy | None = None,
+        jitter: JitterStrategy | None = None,
         shield: bool = False,
         suppress_exceptions: ExceptionsType = (),
     ) -> None:
         assert interval
-        # This is not a subclass hook.
-        PeriodicCallback._start_with_strategy(
-            self,
-            _with_initial_delay(delay, lambda: interval),
-            loop=loop,
-            shield=shield,
-            suppress_exceptions=suppress_exceptions,
-        )
 
-    def _start_with_strategy(
-        self,
-        strategy: RecurringCallbackStrategy,
-        *,
-        loop: asyncio.AbstractEventLoop | None = None,
-        shield: bool = False,
-        suppress_exceptions: ExceptionsType = (),
-    ) -> None:
         if self._task and not self._task.done():
             raise asyncio.InvalidStateError
 
+        delayed = False
+
+        def next_delay(
+            callback: RecurringCallback,
+        ) -> int | float | Awaitable[int] | Awaitable[float]:
+            nonlocal delayed
+            if not delayed:
+                delayed = True
+                return delay
+            if strategy is not None:
+                return strategy(callback)
+            return interval
+
         self._task = self._recurring_callback.start(
-            strategy=strategy,
+            strategy=next_delay,
+            jitter=jitter,
             shield=shield,
             loop=loop,
             suppress_exceptions=suppress_exceptions,
