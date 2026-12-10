@@ -9,6 +9,7 @@ from aiomisc import Statistic, utils
 log = logging.getLogger(__name__)
 ExceptionsType = tuple[type[Exception], ...]
 CallbackType = Callable[..., Awaitable[Any] | Any]
+JitterStrategy = Callable[[int | float], int | float]
 RecurringCallbackStrategy = Callable[
     ["RecurringCallback"], int | float | Awaitable[int] | Awaitable[float]
 ]
@@ -89,6 +90,7 @@ class RecurringCallback:
         strategy: Callable[["RecurringCallback"], Awaitable[int | float]],
         loop: asyncio.AbstractEventLoop,
         *,
+        jitter: JitterStrategy | None = None,
         shield: bool = False,
         suppress_exceptions: ExceptionsType = (),
     ) -> None:
@@ -104,19 +106,14 @@ class RecurringCallback:
 
             try:
                 delay: int | float = await strategy(self)
+                if jitter is not None:
+                    delay = jitter(delay)
                 if not isinstance(delay, (int, float)):
-                    log.warning(
-                        "Strategy %r returns wrong delay %r. Stopping.",
-                        strategy,
-                        delay,
-                    )
+                    log.warning("Invalid delay %r. Stopping.", delay)
                     return
                 if delay < 0:
                     log.warning(
-                        "Strategy %r returns negative delay %r. "
-                        "Zero delay will be used.",
-                        strategy,
-                        delay,
+                        "Negative delay %r. Zero delay will be used.", delay
                     )
                     delay = 0
             except StrategySkip as e:
@@ -151,6 +148,7 @@ class RecurringCallback:
         strategy: RecurringCallbackStrategy,
         loop: asyncio.AbstractEventLoop | None = None,
         *,
+        jitter: JitterStrategy | None = None,
         shield: bool = False,
         suppress_exceptions: ExceptionsType = (),
     ) -> asyncio.Task:
@@ -158,6 +156,7 @@ class RecurringCallback:
         return loop.create_task(
             self._start(
                 strategy=utils.awaitable(strategy),
+                jitter=jitter,
                 loop=loop,
                 shield=shield,
                 suppress_exceptions=suppress_exceptions,

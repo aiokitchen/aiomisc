@@ -2,13 +2,14 @@ import asyncio
 import logging
 from inspect import iscoroutinefunction
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from croniter import croniter
 
 from aiomisc import Service
 from aiomisc.cron import CronCallback
+from aiomisc.recurring import JitterStrategy
 
 log = logging.getLogger(__name__)
 ExceptionsType = tuple[type[Exception], ...]
@@ -20,6 +21,7 @@ class StoreItem:
     spec: str
     shield: bool
     suppress_exceptions: ExceptionsType
+    jitter: JitterStrategy | None = field(default=None, hash=False)
 
 
 class CronService(Service):
@@ -35,6 +37,8 @@ class CronService(Service):
         spec: str,
         shield: bool = False,
         suppress_exceptions: ExceptionsType = (),
+        *,
+        jitter: JitterStrategy | None = None,
     ) -> None:
         if not iscoroutinefunction(function):
             raise TypeError(f"function should be a coroutine {function!r}")
@@ -42,7 +46,13 @@ class CronService(Service):
             raise TypeError(f"Not valid cron spec {spec!r}")
 
         self._callbacks_storage.add(
-            StoreItem(CronCallback(function), spec, shield, suppress_exceptions)
+            StoreItem(
+                CronCallback(function),
+                spec,
+                shield,
+                suppress_exceptions,
+                jitter,
+            )
         )
 
     async def start(self) -> None:
@@ -51,6 +61,7 @@ class CronService(Service):
                 spec=item.spec,
                 loop=self.loop,
                 shield=item.shield,
+                jitter=item.jitter,
                 suppress_exceptions=item.suppress_exceptions,
             )
         log.info("Cron service %s started", self)

@@ -12,7 +12,9 @@ from .plugins import plugins
 from .pool import PoolBase
 from .process_pool import ProcessPoolExecutor
 from .recurring import (
+    JitterStrategy,
     RecurringCallback,
+    RecurringCallbackStrategy,
     StrategyException,
     StrategySkip,
     StrategyStop,
@@ -53,10 +55,12 @@ __all__ = (
     "Entrypoint",
     "IteratorWrapper",
     "IteratorWrapperSeparate",
+    "JitterStrategy",
     "PeriodicCallback",
     "PoolBase",
     "ProcessPoolExecutor",
     "RecurringCallback",
+    "RecurringCallbackStrategy",
     "SelectResult",
     "Service",
     "Signal",

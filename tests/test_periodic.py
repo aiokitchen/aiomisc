@@ -1,4 +1,5 @@
 import asyncio
+from contextlib import AsyncExitStack
 
 import pytest
 
@@ -50,6 +51,20 @@ async def test_periodic_return_exceptions(event_loop):
         )
 
     await periodic.stop(return_exceptions=True)
+
+
+async def test_start_ignores_subclass_private_start(event_loop):
+    class CustomPeriodicCallback(aiomisc.PeriodicCallback):
+        def _start_with_strategy(self, *args, **kwargs) -> None:
+            pytest.fail("start() called the subclass's unrelated method")
+
+    called = asyncio.Event()
+    periodic = CustomPeriodicCallback(called.set)
+    periodic.start(30, event_loop)
+
+    async with AsyncExitStack() as cleanup:
+        cleanup.push_async_callback(periodic.stop, return_exceptions=True)
+        await asyncio.wait_for(called.wait(), timeout=5)
 
 
 async def test_long_func(event_loop):

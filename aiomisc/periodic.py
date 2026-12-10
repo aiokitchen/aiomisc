@@ -1,21 +1,22 @@
 import asyncio
 import logging
-from typing import Any, Union
+from collections.abc import Awaitable
+from typing import Any
 
 from .compat import EventLoopMixin
-from .recurring import CallbackType, ExceptionsType, RecurringCallback
+from .recurring import (
+    CallbackType,
+    ExceptionsType,
+    JitterStrategy,
+    RecurringCallback,
+    RecurringCallbackStrategy,
+)
 
 log = logging.getLogger(__name__)
 
 
 class PeriodicCallback(EventLoopMixin):
-    """
-    .. note::
-
-        When the periodic function executes longer then execution interval a
-        next call would be skipped and warning would be logged.
-
-    """
+    """Schedule the next wait after the running callback finishes."""
 
     __slots__ = ("_recurring_callback", "_task") + EventLoopMixin.__slots__
 
@@ -33,6 +34,8 @@ class PeriodicCallback(EventLoopMixin):
         loop: asyncio.AbstractEventLoop | None = None,
         *,
         delay: int | float = 0,
+        strategy: RecurringCallbackStrategy | None = None,
+        jitter: JitterStrategy | None = None,
         shield: bool = False,
         suppress_exceptions: ExceptionsType = (),
     ) -> None:
@@ -43,15 +46,20 @@ class PeriodicCallback(EventLoopMixin):
 
         delayed = False
 
-        def strategy(_: Any) -> int | float:
+        def next_delay(
+            callback: RecurringCallback,
+        ) -> int | float | Awaitable[int] | Awaitable[float]:
             nonlocal delayed
             if not delayed:
                 delayed = True
                 return delay
+            if strategy is not None:
+                return strategy(callback)
             return interval
 
         self._task = self._recurring_callback.start(
-            strategy=strategy,
+            strategy=next_delay,
+            jitter=jitter,
             shield=shield,
             loop=loop,
             suppress_exceptions=suppress_exceptions,

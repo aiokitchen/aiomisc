@@ -1,10 +1,16 @@
 import logging
 from abc import abstractmethod
-from typing import Any, Union
+from typing import Any, TypedDict
 
 from aiomisc import PeriodicCallback, Service
+from aiomisc.recurring import JitterStrategy, RecurringCallbackStrategy
 
 log = logging.getLogger(__name__)
+
+
+class _StartOptions(TypedDict, total=False):
+    strategy: RecurringCallbackStrategy
+    jitter: JitterStrategy
 
 
 class PeriodicService(Service):
@@ -12,6 +18,8 @@ class PeriodicService(Service):
 
     interval: int | float
     delay: int | float = 0
+    strategy: RecurringCallbackStrategy | None = None
+    jitter: JitterStrategy | None = None
 
     def __init__(self, *, name: str | None = None, **kwargs: Any):
         super().__init__(**kwargs)
@@ -23,7 +31,14 @@ class PeriodicService(Service):
             f"Interval must be positive not {self.interval!r}"
         )
 
-        self.periodic.start(self.interval, delay=self.delay, loop=self.loop)
+        options: _StartOptions = {}
+        if self.strategy is not None:
+            options["strategy"] = self.strategy
+        if self.jitter is not None:
+            options["jitter"] = self.jitter
+        self.periodic.start(
+            self.interval, delay=self.delay, loop=self.loop, **options
+        )
         log.info("Periodic service %s started", self)
 
     async def stop(self, err: Exception | None = None) -> None:

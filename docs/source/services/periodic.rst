@@ -13,22 +13,30 @@ This section covers services for periodic and scheduled task execution.
 the running callback to complete on the stop method. You need to use ``PeriodicService``
 as a base class and override ``callback`` async coroutine method.
 
-Service class accepts required ``interval`` argument - periodic interval
-in seconds and
-optional ``delay`` argument - periodic execution delay in seconds (0 by default).
+After each start or restart, the first wait uses ``delay`` (default: zero).
+After each callback finishes, the service waits for ``interval`` seconds,
+unless you supply a ``strategy``. This synchronous or asynchronous callable
+receives the underlying ``RecurringCallback`` and returns the next wait.
+
+The optional synchronous ``jitter`` callable transforms each wait, including
+the first. Here it varies the wait by up to five seconds in either direction:
+the first wait is 5–15 seconds, and later waits are 25–35 seconds.
 
 .. code-block:: python
 
-    import aiomisc
+    from random import uniform
+
+    from aiomisc import entrypoint
     from aiomisc.service.periodic import PeriodicService
 
 
     class MyPeriodicService(PeriodicService):
         async def callback(self):
-            log.info('Running periodic callback')
-            # ...
+            print("Running periodic callback")
 
-    service = MyPeriodicService(interval=3600, delay=0)  # once per hour
+    service = MyPeriodicService(
+        interval=30, delay=10, jitter=lambda wait: wait + uniform(-5, 5)
+    )
 
     with entrypoint(service) as loop:
         loop.run_forever()
@@ -369,6 +377,9 @@ name, which is useful for handling queries with subdomains.
 running callbacks to complete on the stop method.
 
 It's based on croniter_. You can register async coroutine method with ``spec`` argument - cron like format:
+
+Pass ``jitter`` to ``register`` to transform the wait for that callback only.
+To avoid firing before the scheduled time, add a nonnegative offset to the wait.
 
 .. _croniter: https://github.com/taichino/croniter
 
