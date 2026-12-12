@@ -198,6 +198,7 @@ line-ending = "auto"
 
 [tool.coverage.run]
 branch = true
+patch = ["subprocess"]
 omit = [
     "*/env*/*",
     "*/tests/*",

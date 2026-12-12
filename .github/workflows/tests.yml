@@ -88,18 +88,12 @@ jobs:
           allow-prereleases: true
       - run: uv sync --group dev --group uvloop
       - run: >-
-          uv run pytest \
-            -vv \
-            --cov=aiomisc \
-            --cov=aiomisc_log \
-            --cov=aiomisc_pytest \
-            --cov=aiomisc_worker \
-            --cov-report=term-missing \
-            --doctest-modules \
-            --aiomisc-test-timeout=120 \
-            tests
+          uv run coverage run --source=aiomisc,aiomisc_log,aiomisc_worker
+          -m pytest -vv --doctest-modules --aiomisc-test-timeout=120 tests
         env:
           FORCE_COLOR: 1
+      - run: uv run coverage combine
+      - run: uv run coverage report -m
       - run: uv run coveralls
         env:
           COVERALLS_PARALLEL: 'true'
