@@ -80,6 +80,65 @@ async def test_simple_pool_recycle(event_loop):
     await pool.close()
 
 
+@pytest.mark.parametrize("stage", ["create", "check"])
+@pytest.mark.parametrize("cancel", [False, True])
+async def test_failed_acquire_wakes_waiter(event_loop, stage, cancel):
+    started = asyncio.Event()
+    resume = asyncio.Event()
+    failed: list[asyncio.Future] = []
+
+    async def fail_once():
+        if not started.is_set():
+            started.set()
+            await resume.wait()
+            raise ConnectionError
+
+    class Pool(SimplePool):
+        async def _create_instance(self):
+            if stage == "create":
+                await fail_once()
+            return await super()._create_instance()
+
+        async def _check_instance(self, instance):
+            if stage == "check" and not started.is_set():
+                failed.append(instance)
+                await fail_once()
+            return True
+
+    pool = Pool(maxsize=1)
+
+    async def borrow():
+        async with pool.acquire() as instance:
+            assert not instance.done()
+            return instance
+
+    first = event_loop.create_task(borrow())
+    await started.wait()
+    waiter = event_loop.create_task(borrow())
+    await asyncio.sleep(0)
+    try:
+        assert not waiter.done()
+        if cancel:
+            first.cancel()
+        else:
+            resume.set()
+
+        with pytest.raises(
+            asyncio.CancelledError if cancel else ConnectionError
+        ):
+            await first
+        replacement = await asyncio.wait_for(waiter, timeout=1)
+        assert len(pool) == 1
+        if failed:
+            assert replacement is not failed[0]
+            await asyncio.wait_for(failed[0], timeout=1)
+    finally:
+        first.cancel()
+        waiter.cancel()
+        await asyncio.gather(first, waiter, return_exceptions=True)
+        await pool.close()
+
+
 async def test_simple_pool_check_before(event_loop):
     size = 5
     pool = SimplePool(maxsize=size, recycle=None)
