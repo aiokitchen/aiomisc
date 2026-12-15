@@ -45,7 +45,7 @@ class ContextManager(AbstractAsyncContextManager):
 
 class PoolBase(ABC, EventLoopMixin, Generic[T]):
     __slots__ = (
-        "_create_lock",
+        "_create_slots",
         "_instances",
         "_recycle",
         "_recycle_bin",
@@ -69,7 +69,10 @@ class PoolBase(ABC, EventLoopMixin, Generic[T]):
         self._instances = asyncio.Queue()
         self._recycle_bin = asyncio.Queue()
 
+        # Wait for a checkout, not just a returned instance: a failed
+        # creation or check also frees capacity for the next borrower.
         self._semaphore = asyncio.Semaphore(maxsize)
+        self._create_slots = maxsize
         self._len = 0
 
         self._recycle = recycle
@@ -77,7 +80,6 @@ class PoolBase(ABC, EventLoopMixin, Generic[T]):
         self._tasks = set()
         self._used = set()
 
-        self._create_lock = asyncio.Lock()
         self._recycle_times: defaultdict[float, Any] = defaultdict(
             self.loop.time
         )
@@ -119,6 +121,7 @@ class PoolBase(ABC, EventLoopMixin, Generic[T]):
 
     def __recycle_instance(self, instance: Any) -> None:
         self._len -= 1
+        self._create_slots += 1
         self._semaphore.release()
         if instance in self._recycle_times:
             self._recycle_times.pop(instance)
@@ -129,9 +132,13 @@ class PoolBase(ABC, EventLoopMixin, Generic[T]):
         self._recycle_bin.put_nowait(instance)
 
     async def __create_new_instance(self) -> None:
-        await self._semaphore.acquire()
-
-        instance: Any = await self._create_instance()
+        self._create_slots -= 1
+        try:
+            instance: Any = await self._create_instance()
+        except BaseException:
+            self._create_slots += 1
+            self._semaphore.release()
+            raise
         self._len += 1
 
         if self._recycle:
@@ -141,20 +148,25 @@ class PoolBase(ABC, EventLoopMixin, Generic[T]):
         await self._instances.put(instance)
 
     async def __acquire(self) -> T:
-        if not self._semaphore.locked():
+        await self._semaphore.acquire()
+        if self._create_slots:
             await self.__create_new_instance()
 
-        instance = await self._instances.get()
+        instance = self._instances.get_nowait()
 
         try:
             result = await self._check_instance(instance)
+        except asyncio.CancelledError:
+            self.__recycle_instance(instance)
+            raise
         except Exception:
             log.exception("Check instance %r failed", instance)
             self.__recycle_instance(instance)
-        else:
-            if not result:
-                self.__recycle_instance(instance)
-                return await self.__acquire()
+            raise
+
+        if not result:
+            self.__recycle_instance(instance)
+            return await self.__acquire()
 
         self._used.add(instance)
         return instance
@@ -167,6 +179,7 @@ class PoolBase(ABC, EventLoopMixin, Generic[T]):
             return
 
         self._instances.put_nowait(instance)
+        self._semaphore.release()
 
     def acquire(self) -> AbstractAsyncContextManager[T]:
         return ContextManager(self.__acquire, self.__release)
