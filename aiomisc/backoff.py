@@ -104,7 +104,8 @@ class Backoff:
 
         @wraps(func)
         async def wrapper(*args: P.args, **kwargs: P.kwargs) -> T:
-            return await self.execute(func, *args, **kwargs)
+            execution = self.prepare(func)
+            return await execution(*args, **kwargs)
 
         return wrapper
 

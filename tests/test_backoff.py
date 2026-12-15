@@ -345,3 +345,25 @@ async def test_asyncretry_class(event_loop):
         await foo.test()
 
     assert mana == 5
+
+
+@pytest.mark.parametrize(
+    "decorate",
+    (
+        aiomisc.asyncbackoff(None, None, 0, ValueError, max_tries=2),
+        aiomisc.asyncretry(2),
+    ),
+)
+async def test_forward_func_keyword_on_each_attempt(decorate):
+    attempts = []
+
+    @decorate
+    async def run(value, *, func):
+        attempts.append(value)
+        if len(attempts) % 2:
+            raise ValueError("retry")
+        return func(value)
+
+    assert await run(-1, func=abs) == 1
+    assert await run(2, func=str) == "2"
+    assert attempts == [-1, -1, 2, 2]
