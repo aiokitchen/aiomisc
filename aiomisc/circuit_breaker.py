@@ -259,10 +259,12 @@ class CircuitBreaker(EventLoopMixin):
         upper_count = 0
 
         for counter in self.__gen_statistic():
-            total_count += 1
-
+            # Buckets without finished calls say nothing about the error
+            # ratio, so they must not dilute it.
             if not counter[CounterKey.TOTAL]:
                 continue
+
+            total_count += 1
 
             fail_ratio = counter[CounterKey.FAIL] / counter[CounterKey.TOTAL]
 

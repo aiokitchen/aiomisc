@@ -64,14 +64,15 @@ async def test_simple(event_loop):
     # Now context return exceptions
     ctx.failed = True
 
-    # Errored calls
-    for _ in range(10):
+    # Errored calls, one per bucket
+    for _ in range(9):
         PatchedCircuitBreaker.tick()
 
         with pytest.raises(RuntimeError):
             circuit_breaker.call(ctx)
 
-    # Change state to BROKEN
+    # Change state to BROKEN: every bucket with calls has failed
+    PatchedCircuitBreaker.tick()
     with pytest.raises(CircuitBroken):
         circuit_breaker.call(ctx)
 
@@ -191,3 +192,27 @@ def test_exception_inspector():
             cb.call(raiser, RuntimeError)
 
         assert cb.recovery_ratio > 0
+
+
+@pytest.mark.parametrize("interval", [1.0, 2.0, 3.5])
+async def test_sparse_failing_calls_open_the_circuit(event_loop, interval):
+    # At most one call per bucket: the first call of a bucket used to see
+    # its own empty bucket, which kept the error ratio below the threshold
+    # forever, so the breaker never left PASSING.
+    PatchedCircuitBreaker.reset()
+    circuit_breaker = PatchedCircuitBreaker(error_ratio=0.2, response_time=10)
+
+    ctx = CallContainer()
+    ctx.failed = True
+
+    for _ in range(50):
+        PatchedCircuitBreaker.tick(interval)
+
+        try:
+            circuit_breaker.call(ctx)
+        except RuntimeError:
+            continue
+        except CircuitBroken:
+            break
+
+    assert circuit_breaker.state == States.BROKEN
