@@ -83,16 +83,20 @@ def bind_socket(
     :return: socket.socket
     """
 
+    dual_stack = False
     if not args:
         if ":" in address:
             args = (socket.AF_INET6, socket.SOCK_STREAM)
+            dual_stack = True
         else:
             args = (socket.AF_INET, socket.SOCK_STREAM)
 
     sock = socket.socket(*args)
     sock.setblocking(False)
 
-    if not args and ":" in address:
+    if dual_stack:
+        # Also accept IPv4 connections where IPV6_V6ONLY is on by default
+        # (Windows, BSD).
         sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
 
     unix_address_family = getattr(socket, "AF_UNIX", None)
