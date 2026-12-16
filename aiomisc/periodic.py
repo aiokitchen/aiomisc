@@ -65,8 +65,9 @@ class PeriodicCallback(EventLoopMixin):
             suppress_exceptions=suppress_exceptions,
         )
 
-        def clean_task(_: Any) -> None:
-            self._task = None
+        def clean_task(task: asyncio.Future) -> None:
+            if self._task is task:
+                self._task = None
 
         self._task.add_done_callback(clean_task)
 
