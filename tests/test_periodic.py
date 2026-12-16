@@ -180,6 +180,19 @@ async def test_restart(event_loop):
         assert counter == i
 
 
+async def test_restart_before_stop_completes(event_loop):
+    called = asyncio.Event()
+    periodic = aiomisc.PeriodicCallback(called.set)
+    periodic.start(30, event_loop, delay=30)
+    stopping = periodic.stop(return_exceptions=True)
+    periodic.start(30, event_loop)
+
+    await stopping
+    await asyncio.wait_for(called.wait(), timeout=5)
+    with pytest.raises(asyncio.CancelledError):
+        await periodic.stop()
+
+
 @aiomisc.timeout(10)
 async def test_cancelled_callback(event_loop):
     counter = 0
