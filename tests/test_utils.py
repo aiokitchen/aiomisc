@@ -197,7 +197,7 @@ def test_bind_ipv6_address_is_dual_stack(monkeypatch, aiomisc_unused_port):
             if self.family == socket.AF_INET6:
                 self.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
 
-    monkeypatch.setattr(aiomisc.utils.socket, "socket", V6OnlySocket)
+    monkeypatch.setattr(socket, "socket", V6OnlySocket)
 
     with aiomisc.bind_socket(address="::", port=aiomisc_unused_port) as sock:
         assert sock.family == socket.AF_INET6
