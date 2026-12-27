@@ -5,7 +5,7 @@ from collections import defaultdict
 from collections.abc import Awaitable, Callable, Coroutine
 from contextlib import AbstractAsyncContextManager
 from random import random
-from typing import Any, Generic, NoReturn, TypeVar
+from typing import Any, Generic, NoReturn, Self, TypeVar
 
 from .compat import EventLoopMixin
 from .utils import cancel_tasks
@@ -118,6 +118,12 @@ class PoolBase(ABC, EventLoopMixin, Generic[T]):
 
     def __len__(self) -> int:
         return self._len
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
+        await self.close()
 
     def __recycle_instance(self, instance: Any) -> None:
         self._len -= 1

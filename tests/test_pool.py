@@ -27,6 +27,26 @@ class SimplePool(aiomisc.PoolBase):
         return not instance.done()
 
 
+async def test_pool_context_manager(event_loop):
+    pool = SimplePool()
+    async with pool as entered:
+        assert entered is pool
+        async with pool.acquire() as future:
+            pass
+        assert not future.done()
+
+    assert future.result() is True
+
+
+async def test_pool_context_manager_exception(event_loop):
+    with pytest.raises(ValueError):
+        async with SimplePool() as pool:
+            async with pool.acquire() as future:
+                raise ValueError
+
+    assert future.result() is True
+
+
 async def test_simple_pool_no_reuse_context_manager(event_loop):
     size = 5
     recycle = 1

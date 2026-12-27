@@ -36,12 +36,12 @@ Example for ``aioredis``:
 
 
     async def main():
-        pool = RedisPool("redis://localhost")
-        async with pool.acquire() as connection:
-            await connection.set("foo", "bar")
+        async with RedisPool("redis://localhost") as pool:
+            async with pool.acquire() as connection:
+                await connection.set("foo", "bar")
 
-        async with pool.acquire() as connection:
-            print(await connection.get("foo"))
+            async with pool.acquire() as connection:
+                print(await connection.get("foo"))
 
 
     asyncio.run(main())
