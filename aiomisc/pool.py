@@ -47,6 +47,7 @@ class PoolBase(ABC, EventLoopMixin, Generic[T]):
     __slots__ = (
         "_create_slots",
         "_instances",
+        "_lazy_growth",
         "_recycle",
         "_recycle_bin",
         "_recycle_times",
@@ -61,7 +62,13 @@ class PoolBase(ABC, EventLoopMixin, Generic[T]):
     _instances: asyncio.Queue
     _recycle_bin: asyncio.Queue
 
-    def __init__(self, maxsize: int = 10, recycle: int | None = None):
+    def __init__(
+        self,
+        maxsize: int = 10,
+        recycle: int | None = None,
+        *,
+        lazy_growth: bool = False,
+    ):
         assert recycle is None or recycle > 0, (
             "recycle should be positive number or None"
         )
@@ -73,6 +80,7 @@ class PoolBase(ABC, EventLoopMixin, Generic[T]):
         # creation or check also frees capacity for the next borrower.
         self._semaphore = asyncio.Semaphore(maxsize)
         self._create_slots = maxsize
+        self._lazy_growth = lazy_growth
         self._len = 0
 
         self._recycle = recycle
@@ -149,7 +157,9 @@ class PoolBase(ABC, EventLoopMixin, Generic[T]):
 
     async def __acquire(self) -> T:
         await self._semaphore.acquire()
-        if self._create_slots:
+        if self._create_slots and (
+            not self._lazy_growth or self._instances.empty()
+        ):
             await self.__create_new_instance()
 
         instance = self._instances.get_nowait()
