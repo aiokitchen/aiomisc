@@ -178,6 +178,31 @@ async def test_simple_pool_check_after(event_loop):
     await pool.close()
 
 
+@pytest.mark.parametrize("lazy_growth, expected_size", [(False, 3), (True, 1)])
+async def test_pool_serial_growth(event_loop, lazy_growth, expected_size):
+    pool = SimplePool(maxsize=3, lazy_growth=lazy_growth)
+    try:
+        for _ in range(4):
+            async with pool.acquire():
+                pass
+        assert len(pool) == expected_size
+    finally:
+        await pool.close()
+
+
+async def test_pool_lazy_growth_reuses_idle_instance(event_loop):
+    pool = SimplePool(maxsize=3, lazy_growth=True)
+    try:
+        async with pool.acquire() as first:
+            async with pool.acquire() as second:
+                assert second is not first
+            async with pool.acquire() as reused:
+                assert reused is second
+            assert len(pool) == 2
+    finally:
+        await pool.close()
+
+
 async def test_simple_pool_parallel(event_loop):
     size = 5
     pool = SimplePool(maxsize=size, recycle=None)

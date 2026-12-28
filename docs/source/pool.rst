@@ -1,8 +1,12 @@
 Abstract connection pool
 ========================
 
-``aiomisc.PoolBase`` is an abstract class for implementing user-defined
-connection pool.
+``aiomisc.PoolBase`` is an abstract class for implementing connection pools.
+
+By default, each checkout adds a connection until the pool reaches
+``maxsize``, even if an idle connection is available. Pass ``lazy_growth=True``
+to reuse idle connections first. In this mode, the pool grows only when
+no idle connection is available and the pool is below ``maxsize``.
 
 
 Example for ``aioredis``:
@@ -16,7 +20,7 @@ Example for ``aioredis``:
 
     class RedisPool(aiomisc.PoolBase):
         def __init__(self, uri, maxsize=10, recycle=60):
-            super().__init__(maxsize=maxsize, recycle=recycle)
+            super().__init__(maxsize=maxsize, recycle=recycle, lazy_growth=True)
             self.uri = uri
 
         async def _create_instance(self):
