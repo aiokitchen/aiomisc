@@ -2,7 +2,7 @@ import asyncio
 import logging
 from abc import ABC, abstractmethod
 from collections import defaultdict
-from collections.abc import Awaitable, Callable, Coroutine
+from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
 from random import random
 from typing import Any, Generic, NoReturn, TypeVar
@@ -45,6 +45,8 @@ class ContextManager(AbstractAsyncContextManager):
 
 class PoolBase(ABC, EventLoopMixin, Generic[T]):
     __slots__ = (
+        "_closed",
+        "_close_lock",
         "_create_slots",
         "_instances",
         "_recycle",
@@ -53,6 +55,7 @@ class PoolBase(ABC, EventLoopMixin, Generic[T]):
         "_semaphore",
         "_tasks",
         "_len",
+        "_maxsize",
         "_used",
     ) + EventLoopMixin.__slots__
 
@@ -66,6 +69,9 @@ class PoolBase(ABC, EventLoopMixin, Generic[T]):
             "recycle should be positive number or None"
         )
 
+        self._maxsize = maxsize
+        self._closed = False
+        self._close_lock = asyncio.Lock()
         self._instances = asyncio.Queue()
         self._recycle_bin = asyncio.Queue()
 
@@ -84,22 +90,36 @@ class PoolBase(ABC, EventLoopMixin, Generic[T]):
             self.loop.time
         )
 
-        self.__create_task(self.__recycler())
+        self.__start_recycler()
 
-    def __create_task(self, coro: Coroutine[Any, Any, Any]) -> asyncio.Task:
-        task = self.loop.create_task(coro)
+    def __start_recycler(self) -> None:
+        task = self.loop.create_task(self.__recycler())
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
-        return task
+
+    async def __destroy(self, instance: T) -> None:
+        try:
+            await self._destroy_instance(instance)
+        except asyncio.CancelledError:
+            task = asyncio.current_task()
+            if task is not None and task.cancelling():
+                # A later close() can retry interrupted destruction.
+                self._recycle_bin.put_nowait(instance)
+                raise
+            log.exception("Destruction cancelled for instance %r", instance)
+        except Exception:
+            log.exception("Error destroying instance %r", instance)
 
     async def __recycler(self) -> NoReturn:
+        worker = asyncio.current_task()
+        assert worker is not None
         while True:
+            # A destroy hook may have handled the cancellation itself.
+            if worker.cancelling():
+                raise asyncio.CancelledError
             instance = await self._recycle_bin.get()
-
             try:
-                await self._destroy_instance(instance)
-            except Exception:
-                log.exception("Error when recycle instance %r", instance)
+                await self.__destroy(instance)
             finally:
                 self._recycle_bin.task_done()
 
@@ -139,6 +159,10 @@ class PoolBase(ABC, EventLoopMixin, Generic[T]):
             self._create_slots += 1
             self._semaphore.release()
             raise
+        if self._closed:
+            await self.__destroy(instance)
+            raise RuntimeError("Pool is closed")
+
         self._len += 1
 
         if self._recycle:
@@ -148,30 +172,39 @@ class PoolBase(ABC, EventLoopMixin, Generic[T]):
         await self._instances.put(instance)
 
     async def __acquire(self) -> T:
-        await self._semaphore.acquire()
-        if self._create_slots:
-            await self.__create_new_instance()
+        while not self._closed:
+            await self._semaphore.acquire()
+            if self._closed:
+                # Pass the shutdown wakeup on to the next waiter.
+                self._semaphore.release()
+                break
 
-        instance = self._instances.get_nowait()
+            if self._create_slots:
+                await self.__create_new_instance()
 
-        try:
-            result = await self._check_instance(instance)
-        except asyncio.CancelledError:
-            self.__recycle_instance(instance)
-            raise
-        except Exception:
-            log.exception("Check instance %r failed", instance)
-            self.__recycle_instance(instance)
-            raise
+            instance = self._instances.get_nowait()
+            valid = False
+            try:
+                valid = await self._check_instance(instance)
+            except Exception:
+                log.exception("Check instance %r failed", instance)
+                raise
+            finally:
+                if self._closed:
+                    # The pool could not see this instance during the check.
+                    await self.__destroy(instance)
+                elif not valid:
+                    self.__recycle_instance(instance)
 
-        if not result:
-            self.__recycle_instance(instance)
-            return await self.__acquire()
+            if valid and not self._closed:
+                self._used.add(instance)
+                return instance
 
-        self._used.add(instance)
-        return instance
+        raise RuntimeError("Pool is closed")
 
     async def __release(self, instance: Any) -> None:
+        if self._closed:
+            return
         self._used.discard(instance)
 
         if self._recycle and self._recycle_times[instance] < self.loop.time():
@@ -185,32 +218,26 @@ class PoolBase(ABC, EventLoopMixin, Generic[T]):
         return ContextManager(self.__acquire, self.__release)
 
     async def close(self, timeout: Number | None = None) -> None:
-        instances = list(self._used)
-        self._used.clear()
+        """Stop checkouts and destroy idle and borrowed instances."""
+        async with asyncio.timeout(timeout), self._close_lock:
+            if not self._closed:
+                self._closed = True
+                self._semaphore.release()
 
-        while self._instances.qsize():
+            for instance in self._used:
+                self._recycle_bin.put_nowait(instance)
+            self._used.clear()
+            while not self._instances.empty():
+                self._recycle_bin.put_nowait(self._instances.get_nowait())
+
+            self._len = 0
+            self._recycle_times.clear()
+
+            # Drain both idle resources and pending recycling in parallel.
+            for _ in range(min(self._maxsize, self._recycle_bin.qsize())):
+                self.__start_recycler()
+
             try:
-                instances.append(self._instances.get_nowait())
-            except asyncio.QueueEmpty:
-                break
-
-        async def log_exception(coro: Awaitable[Any]) -> None:
-            try:
-                await coro
-            except Exception:
-                log.exception("Exception when task execution")
-
-        await asyncio.wait_for(
-            asyncio.gather(
-                *[
-                    self.__create_task(
-                        log_exception(self._destroy_instance(instance))
-                    )
-                    for instance in instances
-                ],
-                return_exceptions=True,
-            ),
-            timeout=timeout,
-        )
-
-        await cancel_tasks(self._tasks)
+                await self._recycle_bin.join()
+            finally:
+                await cancel_tasks(self._tasks)

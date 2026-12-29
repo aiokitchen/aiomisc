@@ -209,3 +209,156 @@ async def test_simple_pool_parallel_broken_instances(event_loop):
 
     assert len(pool) == size
     await pool.close()
+
+
+@pytest.mark.parametrize("used", [False, True])
+async def test_pool_close_rejects_acquisition(event_loop, used):
+    pool = SimplePool(maxsize=1)
+    checkout = pool.acquire()
+    if used:
+        async with pool.acquire() as instance:
+            pass
+    await pool.close()
+    assert len(pool) == 0
+    for context in (checkout, pool.acquire()):
+        with pytest.raises(RuntimeError, match="closed"):
+            async with context:
+                pytest.fail("Acquired from a closed pool")
+
+
+async def test_pool_close_wakes_waiters_and_ignores_late_return(event_loop):
+    destroyed: list[asyncio.Future] = []
+
+    class Pool(SimplePool):
+        async def _destroy_instance(self, instance):
+            destroyed.append(instance)
+
+    pool = Pool(maxsize=1)
+
+    async def borrow():
+        async with pool.acquire():
+            pytest.fail("Acquired a destroyed resource")
+
+    async with pool.acquire() as instance:
+        waiters = [event_loop.create_task(borrow()) for _ in range(3)]
+        await asyncio.sleep(0)
+        await pool.close()
+        assert destroyed == [instance]
+        for waiter in waiters:
+            with pytest.raises(RuntimeError, match="closed"):
+                await asyncio.wait_for(waiter, timeout=1)
+
+    await pool.close()
+    assert destroyed == [instance]
+
+
+@pytest.mark.parametrize("stage", ["create", "check"])
+async def test_pool_close_during_checkout(event_loop, stage):
+    started = asyncio.Event()
+    resume = asyncio.Event()
+    created = []
+
+    class Pool(SimplePool):
+        async def _create_instance(self):
+            instance = await super()._create_instance()
+            created.append(instance)
+            if stage == "create":
+                started.set()
+                await resume.wait()
+            return instance
+
+        async def _check_instance(self, instance):
+            if stage == "check":
+                started.set()
+                await resume.wait()
+            return True
+
+    pool = Pool(maxsize=1)
+
+    async def borrow():
+        async with pool.acquire():
+            pytest.fail("Checkout completed after close")
+
+    borrower = event_loop.create_task(borrow())
+    await started.wait()
+    await pool.close()
+    resume.set()
+    with pytest.raises(RuntimeError, match="closed"):
+        await borrower
+    assert created[0].result() is True
+    assert len(pool) == 0
+
+
+async def test_concurrent_pool_close_waits_for_cleanup(event_loop):
+    started = asyncio.Event()
+    resume = asyncio.Event()
+
+    class Pool(SimplePool):
+        async def _destroy_instance(self, instance):
+            started.set()
+            await resume.wait()
+            instance.set_result(True)
+
+    pool = Pool()
+    async with pool.acquire() as instance:
+        pass
+    first = event_loop.create_task(pool.close())
+    await started.wait()
+    second = event_loop.create_task(pool.close())
+    await asyncio.sleep(0)
+    assert not second.done()
+    resume.set()
+    await asyncio.gather(first, second)
+    assert instance.result() is True
+
+
+async def test_pool_close_timeout_can_retry_unfinished_cleanup(event_loop):
+    resume = asyncio.Event()
+    destroyed: list[asyncio.Future] = []
+
+    class Pool(SimplePool):
+        async def _destroy_instance(self, instance):
+            if instance is slow:
+                await resume.wait()
+            destroyed.append(instance)
+
+    pool = Pool(maxsize=2)
+    async with pool.acquire() as slow, pool.acquire() as fast:
+        pass
+    with pytest.raises(TimeoutError):
+        await pool.close(timeout=0.05)
+    assert destroyed == [fast]
+    assert not pool._tasks
+    resume.set()
+    await pool.close()
+    assert destroyed == [fast, slow]
+
+
+async def test_pool_close_waits_for_recycling(event_loop):
+    started = asyncio.Event()
+    resume = asyncio.Event()
+    created: list[asyncio.Future] = []
+
+    class Pool(SimplePool):
+        async def _create_instance(self):
+            instance = await super()._create_instance()
+            created.append(instance)
+            return instance
+
+        async def _check_instance(self, instance):
+            return len(created) == 3
+
+        async def _destroy_instance(self, instance):
+            started.set()
+            await resume.wait()
+            instance.set_result(True)
+
+    pool = Pool(maxsize=1)
+    async with pool.acquire():
+        pass
+    await started.wait()
+    closing = event_loop.create_task(pool.close())
+    await asyncio.sleep(0)
+    resume.set()
+    await closing
+    assert all(instance.result() for instance in created)
