@@ -45,3 +45,18 @@ Example for ``aioredis``:
 
 
     asyncio.run(main())
+
+
+Closing a pool
+--------------
+
+Call ``await pool.close()`` when the pool is no longer needed. Closing a
+pool rejects new and waiting checkouts with ``RuntimeError``. Instances
+still being created or checked are discarded by the checkout when its
+hook finishes.
+
+By default, closing destroys both idle and borrowed instances. Returning
+an instance after shutdown does not put it back into circulation.
+Concurrent calls to ``close()`` serialize cleanup. If the optional
+``timeout`` expires during destruction, ``close()`` raises ``TimeoutError``
+and stops its workers. Calling ``close()`` again retries unfinished cleanup.
