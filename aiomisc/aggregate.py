@@ -159,6 +159,15 @@ class AggregatorAsync(EventLoopMixin, Generic[V, R]):
                     event.wait(),
                     timeout=first_call_at + self._leeway - self.loop.time(),
                 )
+            except CancelledError:
+                # A detached batch may already be executing in another task.
+                if args is self._args:
+                    index = futures.index(future)
+                    del futures[index]
+                    del args[index]
+                    if not args:
+                        self._clear()
+                raise
             except TimeoutError:
                 log.debug(
                     "Aggregation timeout of %s for batch started at %.4f "
