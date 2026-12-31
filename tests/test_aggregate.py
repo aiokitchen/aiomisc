@@ -10,7 +10,13 @@ from collections.abc import Sequence
 
 import pytest
 
-from aiomisc.aggregate import Arg, ResultNotSetError, aggregate, aggregate_async
+from aiomisc.aggregate import (
+    Aggregator,
+    Arg,
+    ResultNotSetError,
+    aggregate,
+    aggregate_async,
+)
 
 log = logging.getLogger(__name__)
 
@@ -200,6 +206,43 @@ async def test_max_count_multiple_batches(event_loop, leeway):
     for i, task in enumerate(tasks):
         assert task.done()
         assert task.result() == math.pow(i, 2)
+
+
+async def test_cancel_only_waiter(event_loop):
+    async def echo(*args: int) -> tuple[int, ...]:
+        return args
+
+    batch = Aggregator(echo, leeway_ms=60_000)
+    task = event_loop.create_task(batch.aggregate(1))
+    await asyncio.sleep(0)
+    assert batch.count == 1
+
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert batch.count == 0
+
+
+async def test_cancel_waiter_before_max_count(event_loop):
+    calls = []
+
+    @aggregate(leeway_ms=60_000, max_count=3)
+    async def echo(*args: int) -> tuple[int, ...]:
+        calls.append(args)
+        return args
+
+    first = event_loop.create_task(echo(1))
+    second = event_loop.create_task(echo(2))
+    await asyncio.sleep(0)
+    second.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await second
+
+    third = event_loop.create_task(echo(3))
+    fourth = event_loop.create_task(echo(4))
+    results = await asyncio.wait_for(asyncio.gather(first, third, fourth), 1)
+    assert results == [1, 3, 4]
+    assert calls == [(1, 3, 4)]
 
 
 async def test_leeway_cancel(event_loop, leeway):
